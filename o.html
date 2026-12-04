@@ -202,7 +202,7 @@
             autocomplete="off"
             autocorrect="off"
             autocapitalize="off"
-            placeholder="Paste or write your JavaScript code here..."
+            placeholder="Paste or write your ES3/ES5 JavaScript code here..."
             class="w-full h-full flex-1 p-4 bg-slate-950 text-slate-100 font-mono text-xs sm:text-sm leading-relaxed resize-none focus:outline-none focus:ring-2 focus:ring-inset focus:ring-indigo-500/50"
           ></textarea>
         </div>
@@ -356,16 +356,17 @@
       var diagnosticMessage = document.getElementById('diagnostic-message');
 
       var debounceTimer = null;
+      var utf8Encoder = typeof TextEncoder !== 'undefined' ? new TextEncoder() : null;
 
       /**
-       * Calculates accurate UTF-8 byte length of a string.
+       * Calculates accurate UTF-8 byte length of a string without deprecated unescape().
        */
       function getUtf8ByteLength(str) {
         if (!str) return 0;
-        if (typeof TextEncoder !== 'undefined') {
-          return new TextEncoder().encode(str).length;
+        if (utf8Encoder) {
+          return utf8Encoder.encode(str).length;
         }
-        return unescape(encodeURIComponent(str)).length;
+        return new Blob([str]).size;
       }
 
       /**
@@ -387,10 +388,9 @@
        * Verifies that UglifyJS 3.19.3 global `minify` and AST/Compressor classes loaded properly.
        */
       function verifyUglifyLoaded() {
-        var isLoaded = (
-          typeof minify === 'function' &&
+        var isLoaded = typeof minify === 'function' && (
           typeof UglifyJS !== 'undefined' ||
-          (typeof minify === 'function' && typeof AST_Node === 'function' && typeof Compressor === 'function')
+          (typeof AST_Node === 'function' && typeof Compressor === 'function')
         );
 
         if (isLoaded) {
@@ -466,7 +466,6 @@
           statBytesSaved.textContent = '-' + formatBytes(diffBytes);
           statBytesSaved.className = 'text-xs font-mono text-emerald-300/90 bg-emerald-950/60 px-2.5 py-1 rounded-lg border border-emerald-800/50';
         } else {
-          // Can happen if beautify expands compact input
           statSavings.textContent = '+' + Math.abs(savingsPct).toFixed(1) + '%';
           statSavings.className = 'text-lg font-bold font-mono text-amber-400 mt-0.5';
           statBytesSaved.textContent = '+' + formatBytes(Math.abs(diffBytes));
@@ -496,7 +495,6 @@
         var toplevelEnabled = optToplevel.checked;
         var beautifyEnabled = optBeautify.checked;
 
-        // Construct UglifyJS 3.19.3 options object
         var options = {
           warnings: true,
           ie: ieEnabled,
@@ -522,6 +520,8 @@
         try {
           result = minify(source, options);
         } catch (unexpectedErr) {
+          outputCodeEl.value = '';
+          updateStats(source, '', 0);
           showDiagnostic(
             'error',
             'Unexpected Minifier Exception',
@@ -543,9 +543,11 @@
             errDetails += '\n' + err.stack;
           }
 
+          outputCodeEl.value = '';
+          updateStats(source, '', elapsed);
           showDiagnostic(
             'error',
-            'JavaScript Syntax / Parse Error' + locationInfo,
+            'JavaScript Syntax / Parse Error' + locationInfo + ' — Note: UglifyJS 3 only supports ES3/ES5 syntax.',
             errDetails
           );
           return;
@@ -577,37 +579,48 @@
       }
 
       /**
-       * Copies minified output to clipboard using reliable fallback for iframe environments.
+       * Copies minified output to clipboard using Clipboard API with textarea fallback.
        */
       function copyOutputToClipboard() {
         var text = outputCodeEl.value;
         if (!text) return;
 
-        outputCodeEl.focus();
-        outputCodeEl.select();
-        outputCodeEl.setSelectionRange(0, text.length);
-
-        var copied = false;
-        try {
-          copied = document.execCommand('copy');
-        } catch (e) {
-          copied = false;
-        }
-
-        // Deselect cleanly
-        if (window.getSelection) {
-          window.getSelection().removeAllRanges();
-        }
-
-        if (copied) {
+        function onCopySuccess() {
           textCopy.textContent = 'Copied!';
           btnCopy.classList.add('border-emerald-500/60', 'text-emerald-300');
           setTimeout(function () {
             textCopy.textContent = 'Copy';
             btnCopy.classList.remove('border-emerald-500/60', 'text-emerald-300');
           }, 1800);
+        }
+
+        if (navigator.clipboard && navigator.clipboard.writeText) {
+          navigator.clipboard.writeText(text).then(onCopySuccess).catch(fallbackCopy);
         } else {
-          showDiagnostic('warning', 'Clipboard Notice', 'Select the output box and press Ctrl+C / Cmd+C to copy.');
+          fallbackCopy();
+        }
+
+        function fallbackCopy() {
+          outputCodeEl.focus();
+          outputCodeEl.select();
+          outputCodeEl.setSelectionRange(0, text.length);
+
+          var copied = false;
+          try {
+            copied = document.execCommand('copy');
+          } catch (e) {
+            copied = false;
+          }
+
+          if (window.getSelection) {
+            window.getSelection().removeAllRanges();
+          }
+
+          if (copied) {
+            onCopySuccess();
+          } else {
+            showDiagnostic('warning', 'Clipboard Notice', 'Select the output box and press Ctrl+C / Cmd+C to copy.');
+          }
         }
       }
 
